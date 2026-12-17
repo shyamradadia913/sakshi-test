@@ -1,0 +1,37 @@
+services:
+  secrets-init:            # makes a random DB password on the server, nothing in git
+    image: alpine:3.22
+    volumes: [secrets:/secrets]
+    command:
+      - sh
+      - -c
+      - |
+        f=/secrets/spring.datasource.password
+        [ -s $$f ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $$f
+        chmod 444 $$f
+  database:
+    build: ./database
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_PASSWORD_FILE: /secrets/spring.datasource.password
+    volumes: [secrets:/secrets:ro, dbdata:/var/lib/postgresql]
+    depends_on:
+      secrets-init: {condition: service_completed_successfully}
+  backend:
+    build: ./backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_CONFIG_IMPORT: configtree:/secrets/
+    volumes: [secrets:/secrets:ro]
+    depends_on:
+      database: {condition: service_healthy}
+  frontend:                # the ONLY service that publishes a port
+    build: ./frontend
+    ports: ["${PORT}:8080"]
+    depends_on:
+      backend: {condition: service_healthy}
+volumes:
+  secrets:
+  dbdata:
